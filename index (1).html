@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0F2850">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Pointage SSSM">
+<title>Pointage QR — SSSM</title>
+
+<!-- ═══ CONFIGURATION — MODIFIER CES VALEURS ════════════════════════
+  1. Ouvrir Airtable → Account → API → copier votre clé API personnelle
+  2. Ouvrir votre base → URL contient l'ID : airtable.com/appXXXXXX/...
+  3. Nom exact de votre table de pointage
+  ════════════════════════════════════════════════════════════════════ -->
+<script>
+const CONFIG = {
+  AIRTABLE_API_KEY : "patXXXXXXXXXXXXXX.XXXXXXXXXXXXXXXX",
+  AIRTABLE_BASE_ID : "appSpi2SbdU1mVXYg",
+  AIRTABLE_TABLE   : "SSSM_MOUVEMENTS",
+  SITE_OPTIONS     : ["SIÈGE", "Entrepôt", "Périmètre", "Parking", "Autre"],
+  HEURE_ENTREE     : "07:30",
+  TOLERANCE_MIN    : 15,
+};
+</script>
+
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f0f4f0;min-height:100vh;color:#1a1a1a}
+
+/* ── EN-TÊTE ── */
+header{background:#0F2850;color:white;padding:12px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:10}
+header img{width:40px;height:40px;object-fit:contain;border-radius:6px;background:white;padding:3px}
+.hdr-text h1{font-size:16px;font-weight:600;line-height:1.2}
+.hdr-text p{font-size:12px;opacity:.85}
+.hdr-time{margin-left:auto;text-align:right;font-size:13px;font-weight:500}
+
+/* ── CARTE PRINCIPALE ── */
+.card{background:white;border-radius:16px;padding:20px;margin:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card-title{font-size:13px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:.05em;margin-bottom:14px}
+
+/* ── BOUTON SCANNER ── */
+.btn-scan{
+  width:100%;padding:18px;border:none;border-radius:14px;
+  background:linear-gradient(135deg,#0F2850,#1A4580);
+  color:white;font-size:18px;font-weight:700;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  cursor:pointer;transition:transform .1s,opacity .1s;
+  box-shadow:0 4px 12px rgba(15,40,80,.35);
+  margin:16px 0;
+}
+.btn-scan:active{transform:scale(.97);opacity:.92}
+.btn-scan svg{width:26px;height:26px}
+
+/* ── VIEWFINDER CAMÉRA ── */
+#scanner-wrap{display:none;position:relative;border-radius:14px;overflow:hidden;background:#000;margin:12px 0}
+#scanner-wrap.active{display:block}
+#camVideo{width:100%;max-height:60vw;display:block;object-fit:cover}
+#camCanvas{display:none}
+.scan-overlay{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none
+}
+.scan-frame{
+  width:65%;aspect-ratio:1;border:3px solid #0F2850;border-radius:8px;
+  box-shadow:0 0 0 9999px rgba(0,0,0,.45);position:relative
+}
+.scan-corner{width:20px;height:20px;position:absolute;border-color:#fff;border-style:solid}
+.sc-tl{top:-2px;left:-2px;border-width:3px 0 0 3px;border-radius:4px 0 0 0}
+.sc-tr{top:-2px;right:-2px;border-width:3px 3px 0 0;border-radius:0 4px 0 0}
+.sc-bl{bottom:-2px;left:-2px;border-width:0 0 3px 3px;border-radius:0 0 0 4px}
+.sc-br{bottom:-2px;right:-2px;border-width:0 3px 3px 0;border-radius:0 0 4px 0}
+.scan-hint{
+  position:absolute;bottom:10px;left:50%;transform:translateX(-50%);
+  background:rgba(0,0,0,.55);color:white;font-size:12px;
+  padding:5px 12px;border-radius:20px;white-space:nowrap
+}
+.btn-cancel-scan{
+  width:100%;padding:12px;border:1.5px solid #ddd;border-radius:10px;
+  background:white;color:#666;font-size:14px;cursor:pointer;margin-top:8px
+}
+
+/* ── RÉSULTAT DU SCAN ── */
+#result-zone{display:none;background:#EBF2FB;border:1.5px solid #0F2850;border-radius:14px;padding:16px;margin:12px 0}
+#result-zone.error{background:#FEF0F0;border-color:#E24B4A}
+.res-label{font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+.res-value{font-size:22px;font-weight:700;color:#0F2850;margin-bottom:2px}
+.res-value.error{color:#C0392B}
+.res-detail{font-size:13px;color:#444;margin-bottom:3px}
+
+/* ── FORMULAIRE ── */
+.field{margin-bottom:14px}
+.field label{display:block;font-size:13px;font-weight:600;color:#555;margin-bottom:6px}
+.field select,.field input{
+  width:100%;padding:12px 14px;border:1.5px solid #ddd;border-radius:10px;
+  font-size:15px;background:white;color:#1a1a1a;appearance:none;
+  -webkit-appearance:none;outline:none;transition:border-color .15s
+}
+.field select:focus,.field input:focus{border-color:#0F2850}
+.type-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.type-btn{
+  padding:14px 8px;border:2px solid #ddd;border-radius:10px;
+  background:white;font-size:14px;font-weight:600;color:#888;
+  cursor:pointer;transition:all .15s;text-align:center
+}
+.type-btn.selected-in{border-color:#3AAA35;background:#EAF6EA;color:#2A7A26}
+.type-btn.selected-out{border-color:#E8612C;background:#FFF0E8;color:#C04A1A}
+
+/* ── BOUTON VALIDER ── */
+.btn-submit{
+  width:100%;padding:16px;border:none;border-radius:14px;
+  background:#0F2850;color:white;font-size:16px;font-weight:700;
+  cursor:pointer;transition:transform .1s,opacity .1s;
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  box-shadow:0 4px 12px rgba(15,40,80,.3);margin-top:8px
+}
+.btn-submit:disabled{background:#ccc;box-shadow:none;cursor:not-allowed}
+.btn-submit:not(:disabled):active{transform:scale(.97)}
+
+/* ── STATUT ── */
+#status-bar{display:none;padding:12px 16px;border-radius:12px;font-size:13px;font-weight:500;margin:4px 12px;text-align:center}
+#status-bar.sending{background:#EBF2FB;color:#185FA5}
+#status-bar.ok{background:#EAF6EA;color:#2A7A26}
+#status-bar.fail{background:#FEF0F0;color:#C0392B}
+
+/* ── HISTORIQUE ── */
+.hist-item{
+  display:flex;align-items:center;gap:10px;padding:10px 0;
+  border-bottom:.5px solid #f0f0f0;font-size:13px
+}
+.hist-item:last-child{border-bottom:none}
+.hist-badge{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+.hist-badge.in{background:#EBF2FB}
+.hist-badge.out{background:#FFF0E8}
+.hist-mat{font-weight:600;color:#1a1a1a}
+.hist-info{color:#888;font-size:12px}
+.hist-time{margin-left:auto;font-size:11px;color:#aaa}
+
+/* ── ANIMATION SUCCÈS ── */
+@keyframes pop{0%{transform:scale(.5);opacity:0}70%{transform:scale(1.1)}100%{transform:scale(1);opacity:1}}
+.success-anim{animation:pop .35s ease-out}
+@keyframes scanline{0%{top:10%}50%{top:85%}100%{top:10%}}
+.scan-line{position:absolute;left:5%;width:90%;height:2px;background:#0F2850;animation:scanline 2s linear infinite;box-shadow:0 0 6px #0F2850}
+</style>
+</head>
+<body>
+
+<!-- ── EN-TÊTE ── -->
+<header>
+  <div style="width:40px;height:40px;background:white;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;color:#3AAA35;flex-shrink:0">S</div>
+  <div class="hdr-text">
+    <h1>SSSM — Pointage Sécurité</h1>
+    <p id="hdr-date"></p>
+  </div>
+  <div class="hdr-time" id="hdr-time"></div>
+</header>
+
+<!-- ── STATUT ── -->
+<div id="status-bar"></div>
+
+<!-- ── CARTE SCANNER ── -->
+<div class="card">
+  <p class="card-title">Scanner le badge</p>
+
+  <!-- Bouton principal -->
+  <button class="btn-scan" id="btn-scan" onclick="startScan()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+      <path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2"/>
+      <rect x="7" y="7" width="4" height="4" rx="1"/><rect x="13" y="7" width="4" height="4" rx="1"/>
+      <rect x="7" y="13" width="4" height="4" rx="1"/><path d="M13 13h1v1M15 13h2v2h-2M13 16h4"/>
+    </svg>
+    Scanner le badge SSSM
+  </button>
+
+  <!-- Viewfinder caméra -->
+  <div id="scanner-wrap">
+    <video id="camVideo" playsinline autoplay muted></video>
+    <canvas id="camCanvas"></canvas>
+    <div class="scan-overlay">
+      <div class="scan-frame">
+        <div class="scan-corner sc-tl"></div>
+        <div class="scan-corner sc-tr"></div>
+        <div class="scan-corner sc-bl"></div>
+        <div class="scan-corner sc-br"></div>
+        <div class="scan-line"></div>
+      </div>
+    </div>
+    <div class="scan-hint">Centrer le QR Code dans le cadre</div>
+  </div>
+  <button class="btn-cancel-scan" id="btn-cancel" style="display:none" onclick="stopScan()">Annuler</button>
+
+  <!-- Résultat scan -->
+  <div id="result-zone">
+    <div class="res-label">Badge scanné</div>
+    <div class="res-value" id="res-matricule">—</div>
+    <div class="res-detail" id="res-nom">—</div>
+    <div class="res-detail" id="res-service">—</div>
+  </div>
+
+  <!-- Champs du formulaire -->
+  <div id="form-section" style="display:none;margin-top:16px">
+    <div class="field">
+      <label>Type de mouvement</label>
+      <div class="type-btns">
+        <button class="type-btn" id="btn-in" onclick="setType('Entrée')">Entrée</button>
+        <button class="type-btn" id="btn-out" onclick="setType('Sortie')">Sortie</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>Site / Poste</label>
+      <select id="site-select"></select>
+    </div>
+    <button class="btn-submit" id="btn-submit" onclick="submitPointage()" disabled>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+      Valider le pointage
+    </button>
+  </div>
+</div>
+
+<!-- ── HISTORIQUE ── -->
+<div class="card">
+  <p class="card-title">Scans SSSM de la session</p>
+  <div id="history-list"><p style="color:#aaa;font-size:13px;text-align:center;padding:16px 0">Aucun pointage enregistré</p></div>
+</div>
+
+<!-- ── jsQR (décodeur QR léger, pas d'accès serveur externe) ── -->
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+
+<script>
+// ── STATE ──────────────────────────────────────────────────────────
+let stream = null;
+let scanLoop = null;
+let scannedData = null;
+let selectedType = null;
+const history = [];
+
+// ── HORLOGE ───────────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById('hdr-time').textContent =
+    now.toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'});
+  document.getElementById('hdr-date').textContent =
+    now.toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'long', year:'numeric'});
+}
+updateClock();
+setInterval(updateClock, 10000);
+
+// ── INIT SITE SELECT ──────────────────────────────────────────────
+const sel = document.getElementById('site-select');
+CONFIG.SITE_OPTIONS.forEach(s => {
+  const o = document.createElement('option');
+  o.value = o.textContent = s;
+  sel.appendChild(o);
+});
+
+// ── SCANNER ───────────────────────────────────────────────────────
+async function startScan() {
+  const wrap = document.getElementById('scanner-wrap');
+  const video = document.getElementById('camVideo');
+  const btnScan = document.getElementById('btn-scan');
+  const btnCancel = document.getElementById('btn-cancel');
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    video.srcObject = stream;
+    wrap.classList.add('active');
+    btnScan.style.display = 'none';
+    btnCancel.style.display = 'block';
+    document.getElementById('result-zone').style.display = 'none';
+    document.getElementById('form-section').style.display = 'none';
+    resetForm();
+    scanLoop = requestAnimationFrame(tick);
+  } catch (e) {
+    showStatus('Caméra inaccessible. Vérifiez les permissions Chrome → Paramètres → Autorisations.', 'fail');
+  }
+}
+
+function tick() {
+  const video = document.getElementById('camVideo');
+  const canvas = document.getElementById('camCanvas');
+  if (video.readyState === video.HAVE_ENOUGH_DATA) {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+    if (code) {
+      handleScan(code.data);
+      return;
+    }
+  }
+  scanLoop = requestAnimationFrame(tick);
+}
+
+function stopScan() {
+  cancelAnimationFrame(scanLoop);
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  document.getElementById('scanner-wrap').classList.remove('active');
+  document.getElementById('btn-scan').style.display = 'flex';
+  document.getElementById('btn-cancel').style.display = 'none';
+}
+
+// ── TRAITEMENT DU QR ──────────────────────────────────────────────
+function handleScan(raw) {
+  stopScan();
+
+  const parts = raw.split('|');
+  const rz = document.getElementById('result-zone');
+  rz.style.display = 'block';
+  rz.className = '';
+
+  // Format SSSM  : SALAMA-SSSM|CODE:AG01|CAT:AG SSSM|ROLE:Agent de Sécurité|EMISSION:...
+  // Format agent : SALAMA|MAT:2|NOM PRENOM|SERVICE
+  const isSSMM = parts[0] === 'SALAMA-SSSM';
+  const isSAL  = parts[0] === 'SALAMA';
+
+  if ((isSSMM || isSAL) && parts.length >= 3) {
+    let mat, nom, svc;
+
+    if (isSSMM) {
+      // Ex: SALAMA-SSSM|CODE:AG01|CAT:AG SSSM|ROLE:Agent de Sécurité|EMISSION:01/07/2026
+      mat = parts[1]?.replace('CODE:', '').trim() || '?';
+      // CAT: champ catégorie
+      const catPart = parts.find(p => p.startsWith('CAT:'));
+      svc = catPart ? catPart.replace('CAT:', '').trim() : (parts[2] || '—');
+      // ROLE: champ rôle
+      const rolePart = parts.find(p => p.startsWith('ROLE:'));
+      nom = rolePart ? rolePart.replace('ROLE:', '').trim() : (parts[3] || '—');
+      // Date émission
+      const emPart = parts.find(p => p.startsWith('EMISSION:'));
+      const emission = emPart ? emPart.replace('EMISSION:', '').trim() : '';
+      if (emission) nom += ' · Émis : ' + emission;
+    } else {
+      // Format agent SALAMA standard
+      mat = parts[1]?.replace('MAT:', '').trim() || '?';
+      nom = parts[2] || '—';
+      svc = parts[3] || '—';
+    }
+
+    scannedData = { matricule: mat, nom, service: svc, raw };
+
+    document.getElementById('res-matricule').textContent = isSSMM ? mat : 'N° ' + mat;
+    document.getElementById('res-matricule').className = 'res-value success-anim';
+    document.getElementById('res-nom').textContent = nom;
+    document.getElementById('res-service').textContent = (isSSMM ? 'Catégorie : ' : 'Service : ') + svc;
+    rz.classList.add('success-anim');
+
+    document.getElementById('form-section').style.display = 'block';
+    // Vibration de confirmation
+    if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+    // Détection auto Entrée/Sortie selon l'heure
+    autoDetectType();
+  } else {
+    rz.className = 'error';
+    document.getElementById('res-matricule').className = 'res-value error';
+    document.getElementById('res-matricule').textContent = 'QR invalide';
+    document.getElementById('res-nom').textContent = raw.substring(0, 50);
+    document.getElementById('res-service').textContent = 'Format attendu : SALAMA-SSSM|CODE:AG01|CAT:...|ROLE:...';
+    scannedData = null;
+  }
+}
+
+// ── AUTO-DÉTECTION ENTRÉE/SORTIE ──────────────────────────────────
+function autoDetectType() {
+  const now = new Date();
+  const h = now.getHours();
+  const m = now.getMinutes();
+  const totalMin = h * 60 + m;
+  const matin = 7 * 60 + 30;  // 07h30
+  const midi  = 12 * 60;
+  // Avant 12h → probablement Entrée ; après → probablement Sortie
+  setType(totalMin < midi ? 'Entrée' : 'Sortie');
+}
+
+function setType(type) {
+  selectedType = type;
+  const btnIn  = document.getElementById('btn-in');
+  const btnOut = document.getElementById('btn-out');
+  btnIn.className  = 'type-btn' + (type === 'Entrée' ? ' selected-in' : '');
+  btnOut.className = 'type-btn' + (type === 'Sortie' ? ' selected-out' : '');
+  updateSubmitBtn();
+}
+
+function updateSubmitBtn() {
+  document.getElementById('btn-submit').disabled = !(scannedData && selectedType);
+}
+
+function resetForm() {
+  scannedData = null;
+  selectedType = null;
+  document.getElementById('btn-in').className  = 'type-btn';
+  document.getElementById('btn-out').className = 'type-btn';
+  document.getElementById('btn-submit').disabled = true;
+}
+
+// ── ENVOI AIRTABLE ────────────────────────────────────────────────
+async function submitPointage() {
+  if (!scannedData || !selectedType) return;
+
+  const btn = document.getElementById('btn-submit');
+  btn.disabled = true;
+  btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="32"><animate attributeName="stroke-dashoffset" from="32" to="0" dur="0.8s" fill="freeze"/></circle></svg> Envoi en cours…';
+  showStatus('Enregistrement en cours…', 'sending');
+
+  const now = new Date();
+  const isoDate = now.toISOString().slice(0, 16); // YYYY-MM-DDTHH:MM
+
+  const body = {
+    fields: {
+      "Code_Badge":      scannedData.matricule,
+      "Categorie":       scannedData.service,
+      "Type_Mouvement":  selectedType,
+      "Site_Poste":      document.getElementById('site-select').value,
+      "Date_Heure":      isoDate,
+    }
+  };
+
+  try {
+    const url = `https://api.airtable.com/v0/${CONFIG.AIRTABLE_BASE_ID}/${encodeURIComponent(CONFIG.AIRTABLE_TABLE)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${CONFIG.AIRTABLE_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (resp.ok) {
+      const data = await resp.json();
+      const heure = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+      // Ajout à l'historique local
+      addHistory(scannedData.matricule, scannedData.nom, selectedType, heure);
+
+      showStatus(`Pointage enregistré — N°${scannedData.matricule} ${selectedType} à ${heure}`, 'ok');
+      if (navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 200]);
+
+      // Réinitialiser pour le prochain scan
+      setTimeout(() => {
+        document.getElementById('result-zone').style.display = 'none';
+        document.getElementById('form-section').style.display = 'none';
+        resetForm();
+        btn.disabled = false;
+        btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg> Valider le pointage';
+      }, 2000);
+
+    } else {
+      const err = await resp.json().catch(() => ({}));
+      const msg = err?.error?.message || `Erreur ${resp.status}`;
+      showStatus('Erreur Airtable : ' + msg, 'fail');
+      btn.disabled = false;
+      btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg> Valider le pointage';
+    }
+  } catch (e) {
+    showStatus('Erreur réseau — vérifier la connexion Wi-Fi ou mobile.', 'fail');
+    btn.disabled = false;
+    btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg> Valider le pointage';
+  }
+}
+
+// ── HISTORIQUE LOCAL ──────────────────────────────────────────────
+function addHistory(mat, nom, type, heure) {
+  history.unshift({ mat, nom, type, heure });
+  const list = document.getElementById('history-list');
+  const isIn = type === 'Entrée';
+  const item = document.createElement('div');
+  item.className = 'hist-item success-anim';
+  item.innerHTML = `
+    <div class="hist-badge ${isIn ? 'in' : 'out'}">${isIn ? '' : ''}</div>
+    <div>
+      <div class="hist-mat">N° ${mat}</div>
+      <div class="hist-info">${nom} — <span style="color:${isIn ? '#2A7A26' : '#C04A1A'};font-weight:600">${type}</span></div>
+    </div>
+    <div class="hist-time">${heure}</div>
+  `;
+  if (list.querySelector('p')) list.innerHTML = '';
+  list.prepend(item);
+}
+
+// ── BARRE DE STATUT ───────────────────────────────────────────────
+function showStatus(msg, type) {
+  const bar = document.getElementById('status-bar');
+  bar.textContent = msg;
+  bar.className = type;
+  bar.style.display = 'block';
+  if (type === 'ok' || type === 'fail') {
+    setTimeout(() => { bar.style.display = 'none'; }, 4000);
+  }
+}
+</script>
+
+</body>
+</html>
